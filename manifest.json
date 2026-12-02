@@ -1,9 +1,15 @@
 {
   "id": "org.melox.kugou-lite",
   "name": "酷狗概念版",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "entry": "index.js",
-  "capabilities": ["search"],
-  "networkDomains": ["gateway.kugou.com"]
+  "capabilities": [
+    "search",
+    "lyrics"
+  ],
+  "networkDomains": [
+    "gateway.kugou.com",
+    "lyrics.kugou.com"
+  ]
 }

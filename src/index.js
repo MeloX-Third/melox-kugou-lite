@@ -49,6 +49,53 @@
     };
   }
 
+  // Kugou's PC LRC endpoint returns base64-encoded UTF-8.
+  function decodeLyric(value) {
+    if (typeof value !== 'string' || !value) return '';
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const encoded = value.replace(/\s/g, '').replace(/=+$/, '');
+    if (!/^[A-Za-z0-9+/]*$/.test(encoded) || encoded.length % 4 === 1) return '';
+    let pending = 0;
+    let bits = 0;
+    const bytes = [];
+    for (const char of encoded) {
+      pending = (pending << 6) | alphabet.indexOf(char);
+      bits += 6;
+      if (bits < 8) continue;
+      bits -= 8;
+      bytes.push('%' + ((pending >>> bits) & 255).toString(16).padStart(2, '0'));
+    }
+    try { return decodeURIComponent(bytes.join('')); } catch (_) { return ''; }
+  }
+
+  function parseLrc(raw) {
+    const offset = Number(/^\[offset:([+-]?\d+)\]/im.exec(raw)?.[1] ?? 0);
+    const lines = [];
+    for (const row of raw.split(/\r?\n/)) {
+      const prefix = /^(?:\[\d{1,4}:\d{2}(?:\.\d{1,3})?\])+/.exec(row)?.[0];
+      if (!prefix) continue;
+      const text = row.slice(prefix.length).trim().slice(0, 4096);
+      if (!text) continue;
+      for (const stamp of prefix.matchAll(/\[(\d+):(\d{2})(?:\.(\d{1,3}))?\]/g)) {
+        const timeMs = Math.max(0, (+stamp[1] * 60 + +stamp[2]) * 1000 + Number((stamp[3] ?? '').padEnd(3, '0')) + offset);
+        if (timeMs <= 86400000) lines.push({ timeMs, text });
+      }
+    }
+    return lines.sort((a, b) => a.timeMs - b.timeMs).slice(0, 2000);
+  }
+
+  async function lyricRequest(host, path, params) {
+    const query = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+    const response = await host.http.request({ url: `https://lyrics.kugou.com/${path}?${query}`, headers: { Accept: 'application/json' } });
+    if (response.status === 429) throw { code: 'RATE_LIMITED' };
+    if (response.status < 200 || response.status >= 300) throw { code: 'NETWORK_REQUEST_FAILED' };
+    const payload = JSON.parse(response.body);
+    if (![1, 200].includes(Number(payload.status ?? 1)) || Number(payload.error_code ?? 0) !== 0) {
+      throw { code: 'NETWORK_REQUEST_FAILED' };
+    }
+    return payload;
+  }
+
   globalThis.meloxPlugin = {
     async search(query, page, pageSize, host) {
       const empty = { items: [], page, pageSize, hasMore: false };
@@ -83,6 +130,19 @@
       const total = Number(data.total ?? data.total_count ?? data.totalnum ?? data.count);
       const known = Number.isSafeInteger(total) && total >= 0;
       return { ...empty, items, ...(known ? { total } : {}), hasMore: rows.length > 0 && (known ? page * size < total : rows.length === size) };
+    },
+    async lyrics(item, host) {
+      if (typeof item.id !== 'string' || !/^[a-f0-9]{32}$/i.test(item.id)) return { lines: [] };
+      const found = await lyricRequest(host, 'search', {
+        ver: 1, client: 'pc', man: 'no', hash: item.id,
+      });
+      const candidate = list(found.candidates ?? found.data?.candidates).find(entry =>
+        /^\d+$/.test(String(entry?.id)) && typeof entry.accesskey === 'string' && entry.accesskey.length > 0);
+      if (!candidate) return { lines: [] };
+      const downloaded = await lyricRequest(host, 'download', {
+        ver: 1, client: 'pc', id: candidate.id, accesskey: candidate.accesskey, fmt: 'lrc', charset: 'utf8',
+      });
+      return { lines: parseLrc(decodeLyric(downloaded.content ?? downloaded.data?.content)) };
     },
   };
 })();
