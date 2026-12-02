@@ -96,7 +96,43 @@
     return payload;
   }
 
+  const playbackHosts = /^(?:https?):\/\/(fsandroid\.tx\.kugou\.com|fsmobile\.kugou\.com)(\/[^\s\\\x00-\x1f]+)$/i;
+
+  async function guestPlayback(item, quality, host) {
+    const hash = typeof item.id === 'string' ? item.id.toLowerCase() : '';
+    if (!/^[0-9a-f]{32}$/.test(hash)) return { type: 'unavailable' };
+    const tiers = quality === 'standard' ? ['128'] : quality === 'high' ? ['hq', '128'] : ['sq', 'hq', '128'];
+    const key = md5Ascii(hash + 'kgcloudv2');
+    for (const br of tiers) {
+      const response = await host.http.request({
+        url: `https://trackercdn.kugou.com/i/v2/?key=${key}&hash=${hash}&br=${br}&appid=1005&pid=2&cmd=25&behavior=play`,
+        headers: { Accept: 'application/json, text/plain, */*' },
+      });
+      if (response.status === 429) throw { code: 'RATE_LIMITED' };
+      if (response.status !== 200) throw { code: 'NETWORK_REQUEST_FAILED' };
+      const result = JSON.parse(response.body);
+      if (Number(result.status) !== 1) continue;
+      const bitrate = Number(result.bitRate);
+      const size = Number(result.fileSize);
+      const reportedDuration = Number(result.timeLength) * 1000;
+      if (item.durationMs > 0 && (
+        (reportedDuration > 0 && reportedDuration < item.durationMs * 0.8) ||
+        (size > 0 && size * 8000 / (bitrate > 0 ? bitrate : 128000) < item.durationMs * 0.8)
+      )) continue;
+      const candidates = Array.isArray(result.url) ? result.url : [result.url];
+      const destination = candidates.map(value => typeof value === 'string' && playbackHosts.exec(value)).find(Boolean);
+      if (!destination) continue;
+      const format = String(result.extName ?? '').toLowerCase();
+      if (!['mp3', 'flac', 'm4a', 'aac', 'ogg', 'wav'].includes(format)) continue;
+      return { type: 'playable', url: `https://${destination[1].toLowerCase()}${destination[2]}`, format,
+        actualQuality: format === 'flac' ? 'lossless' : bitrate >= 256000 ? 'high' : 'standard',
+        ...(Number.isSafeInteger(bitrate) && bitrate > 0 ? { bitrate } : {}) };
+    }
+    return { type: 'unavailable' };
+  }
+
   globalThis.meloxPlugin = {
+    resolvePlayback: guestPlayback,
     async search(query, page, pageSize, host) {
       const empty = { items: [], page, pageSize, hasMore: false };
       if (!query.trim()) return empty;
