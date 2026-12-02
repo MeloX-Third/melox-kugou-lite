@@ -59,9 +59,14 @@
     const artists = singer.split(/\s*[、/&,;；]\s*/).filter(Boolean).slice(0, 32);
     const albumId = [item.AlbumID, item.album_id, item.albumid, item.album_info?.album_id]
       .map(value => String(value ?? '').trim()).find(value => /^[1-9][0-9]{0,18}$/.test(value));
+    const albumTrackId = [item.album_audio_id, item.MixSongID, item.mixsongid, item.AlbumAudioID,
+      item.Audioid, item.audio_id, item.audio_info?.audio_id]
+      .map(value => typeof value === 'string' || Number.isSafeInteger(value) ? String(value).trim() : '')
+      .find(value => /^[1-9][0-9]{0,18}$/.test(value));
     return {
       id: hash, title: title.slice(0, 1024), artists: (artists.length ? artists : ['未知歌手']).map(name => ({ name: name.slice(0, 512) })),
       ...(album ? { album: { name: album.slice(0, 1024), ...(albumId ? { id: albumId } : {}) } } : {}),
+      ...(albumTrackId ? { albumTrackId } : {}),
       ...searchQuality(item),
       ...(durationMs > 0 && durationMs <= 86400000 ? { durationMs } : {}),
     };
