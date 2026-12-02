@@ -39,3 +39,21 @@ test('search signs the UTF-8 query and preserves track identity and pagination',
   assert.equal(result.items[0].bestBitrate, 1000000);
   assert.equal(result.hasMore, true);
 });
+
+
+test('search preserves grouped versions and rejects a window that cannot fit', async () => {
+  const first = 'a'.repeat(32);
+  const alternate = 'b'.repeat(32);
+  const grouped = { FileHash: first, SongName: 'Main', MixSongID: '1', grp: [
+    { FileHash: first, SongName: 'Duplicate', MixSongID: '99' },
+    { FileHash: alternate, SongName: 'Alternate', MixSongID: '2' },
+  ] };
+  const host = {
+    storage: { get: async () => 'a'.repeat(32) },
+    http: { request: async () => ({ status: 200, body: JSON.stringify({ status: 1, data: { lists: [grouped], total: 1 } }) }) },
+  };
+  const page = await plugin.search('Song', 1, 2, host);
+  assert.deepEqual(Array.from(page.items, track => track.id), [first.toUpperCase(), alternate.toUpperCase()]);
+  assert.deepEqual(Array.from(page.items, track => track.albumTrackId), ['1', '2']);
+  await assert.rejects(plugin.search('Song', 1, 1, host), { code: 'UNSUPPORTED_OPERATION' });
+});

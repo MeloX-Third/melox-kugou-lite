@@ -240,7 +240,15 @@
       if (Number(root.status ?? 1) === 0 || Number(root.error_code ?? 0) !== 0) throw { code: 'PLUGIN_ERROR' };
       const data = root.data ?? root;
       const rows = list(data.lists ?? data.list ?? data.info).slice(0, size);
-      const items = [...new Map(rows.map(track).filter(Boolean).map(item => [item.id, item])).values()];
+      const unique = new Map();
+      for (const row of rows) {
+        for (const variant of [row, ...list(row?.Grp ?? row?.grp)]) {
+          const item = track(variant);
+          if (item && !unique.has(item.id)) unique.set(item.id, item);
+        }
+      }
+      if (unique.size > pageSize) throw { code: 'UNSUPPORTED_OPERATION' };
+      const items = [...unique.values()];
       const total = Number(data.total ?? data.total_count ?? data.totalnum ?? data.count);
       const known = Number.isSafeInteger(total) && total >= 0;
       return { ...empty, items, ...(known ? { total } : {}), hasMore: rows.length > 0 && (known ? page * size < total : rows.length === size) };
