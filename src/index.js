@@ -1,0 +1,88 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+(() => {
+  const shifts = [[7,12,17,22], [5,9,14,20], [4,11,16,23], [6,10,15,21]];
+  const constants = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 2 ** 32));
+  function md5Ascii(input) {
+    const length = input.length;
+    const words = new Uint32Array(Math.ceil((length + 9) / 64) * 16);
+    for (let i = 0; i < length; i++) words[i >>> 2] |= input.charCodeAt(i) << ((i % 4) * 8);
+    words[length >>> 2] |= 128 << ((length % 4) * 8);
+    words[words.length - 2] = length * 8;
+    let state = [0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476];
+    for (let offset = 0; offset < words.length; offset += 16) {
+      let [a, b, c, d] = state;
+      for (let i = 0; i < 64; i++) {
+        const round = i >>> 4;
+        let value, index;
+        switch (round) {
+          case 0: value = (b & c) | (~b & d); index = i; break;
+          case 1: value = (d & b) | (~d & c); index = (5 * i + 1) % 16; break;
+          case 2: value = b ^ c ^ d; index = (3 * i + 5) % 16; break;
+          default: value = c ^ (b | ~d); index = (7 * i) % 16;
+        }
+        const sum = (a + value + constants[i] + words[offset + index]) | 0;
+        const shift = shifts[round][i % 4];
+        [a, b, c, d] = [d, (b + ((sum << shift) | (sum >>> (32 - shift)))) | 0, b, c];
+      }
+      state = state.map((value, i) => (value + [a, b, c, d][i]) | 0);
+    }
+    return state.map(value => [0, 8, 16, 24].map(shift => ((value >>> shift) & 255).toString(16).padStart(2, '0')).join('')).join('');
+  }
+  const salt = 'LnT6xpN3khm36zse0QzvmgTZ3waWdRSA';
+  const list = value => Array.isArray(value) ? value : [];
+  const label = value => typeof value === 'string' ? value.trim() : '';
+  const first = (...values) => values.map(label).find(Boolean) ?? '';
+  function track(item) {
+    const hash = first(item?.FileHash, item?.Hash, item?.hash, item?.filehash, item?.audio_info?.hash).toUpperCase();
+    if (!/^[A-F0-9]{32}$/.test(hash)) return null;
+    const title = first(item.SongName, item.songname, item.AudioName, item.audio_name, item.FileName, item.filename, item.name, item.audio_info?.name);
+    if (!title) return null;
+    const singer = first(item.SingerName, item.singername, item.SingerName2, item.author_name, item.AuthorName);
+    const album = first(item.AlbumName, item.album_name, item.albumname, item.album_info?.album_name);
+    const duration = Number(item.Duration ?? item.duration ?? item.time_length ?? item.timelen ?? item.audio_info?.timelength);
+    const durationMs = Math.round(duration > 10000 ? duration : duration * 1000);
+    const artists = singer.split(/\s*[、/&,;；]\s*/).filter(Boolean).slice(0, 32);
+    return {
+      id: hash, title: title.slice(0, 1024), artists: (artists.length ? artists : ['未知歌手']).map(name => ({ name: name.slice(0, 512) })),
+      ...(album ? { album: { name: album.slice(0, 1024) } } : {}),
+      ...(durationMs > 0 && durationMs <= 86400000 ? { durationMs } : {}),
+    };
+  }
+
+  globalThis.meloxPlugin = {
+    async search(query, page, pageSize, host) {
+      const empty = { items: [], page, pageSize, hasMore: false };
+      if (!query.trim()) return empty;
+      const size = Math.min(pageSize, 20);
+      let mid = await host.storage.get('device-mid');
+      if (!/^[a-f0-9]{32}$/.test(mid ?? '')) {
+        mid = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        await host.storage.set('device-mid', mid);
+      }
+      const params = {
+        dfid: '-', mid, uuid: '-', appid: '3116', clientver: '201', clienttime: String(Math.floor(Date.now() / 1000)),
+        keyword: query.trim(), page: String(page), pagesize: String(size), platform: 'AndroidFilter',
+        iscorrection: '1', privilegefilter: '0', area_code: '1', dopicfull: '1',
+      };
+      const unsigned = salt + Object.keys(params).sort().map(key => `${key}=${params[key]}`).join('') + salt;
+      const utf8 = encodeURIComponent(unsigned).replace(/%([a-f0-9]{2})/gi, (_, byte) => String.fromCharCode(parseInt(byte, 16)));
+      params.signature = md5Ascii(utf8);
+      const search = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&');
+      const response = await host.http.request({ url: `https://gateway.kugou.com/v2/search/song?${search}`, headers: {
+        'User-Agent': 'Android15-1070-11440-46-0-DiscoveryDRADProtocol-wifi', Accept: 'application/json',
+        'x-router': 'complexsearch.kugou.com', dfid: '-', mid, clienttime: params.clienttime,
+      } });
+      if (response.status === 429) throw { code: 'RATE_LIMITED' };
+      if (response.status === 401 || response.status === 403) throw { code: 'LOGIN_REQUIRED' };
+      if (response.status < 200 || response.status >= 300) throw { code: 'NETWORK_REQUEST_FAILED' };
+      const root = JSON.parse(response.body);
+      if (Number(root.status ?? 1) === 0 || Number(root.error_code ?? 0) !== 0) throw { code: 'PLUGIN_ERROR' };
+      const data = root.data ?? root;
+      const rows = list(data.lists ?? data.list ?? data.info).slice(0, size);
+      const items = [...new Map(rows.map(track).filter(Boolean).map(item => [item.id, item])).values()];
+      const total = Number(data.total ?? data.total_count ?? data.totalnum ?? data.count);
+      const known = Number.isSafeInteger(total) && total >= 0;
+      return { ...empty, items, ...(known ? { total } : {}), hasMore: rows.length > 0 && (known ? page * size < total : rows.length === size) };
+    },
+  };
+})();
