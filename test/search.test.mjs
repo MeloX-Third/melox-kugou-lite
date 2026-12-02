@@ -26,11 +26,15 @@ test('search signs the UTF-8 query and preserves track identity and pagination',
       const unsigned = Object.keys(params).sort().map(key => `${key}=${params[key]}`).join('');
       assert.equal(signature, createHash('md5').update(salt + unsigned + salt).digest('hex'));
       return {status: 200, body: JSON.stringify({status: 1, data: {
-        total: 45, lists: [{FileHash: hash, SongName: 'Song', Duration: 200, SingerName: 'Artist'}],
+        total: 45, lists: [{FileHash: hash, SongName: 'Song', Duration: 200, SingerName: 'Artist',
+          album_info: { album_name: 'Album', album_id: '987' }, HQFileSize: '12', SQFileSize: '22'}],
       }})};
     }},
   });
   assert.equal(result.items[0].id, hash.toUpperCase());
   assert.equal(result.items[0].durationMs, 200000);
+  assert.equal(result.items[0].album.id, '987');
+  assert.equal(result.items[0].bestQuality, 'lossless');
+  assert.equal(result.items[0].bestBitrate, 1000000);
   assert.equal(result.hasMore, true);
 });

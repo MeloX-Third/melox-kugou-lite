@@ -32,6 +32,21 @@
   const list = value => Array.isArray(value) ? value : [];
   const label = value => typeof value === 'string' ? value.trim() : '';
   const first = (...values) => values.map(label).find(Boolean) ?? '';
+  const qualityHints = [
+    ['hiResolution', 1411200, ['ResFileSize', 'res_filesize', 'SuperFileSize', 'viper_atmos_filesize']],
+    ['lossless', 1000000, ['SQFileSize', 'sq_filesize', 'FlacFileSize']],
+    ['high', 320000, ['HQFileSize', 'hq_filesize']],
+    ['standard', 128000, ['FileSize', 'filesize']],
+  ];
+  function searchQuality(row) {
+    for (const [bestQuality, bestBitrate, fields] of qualityHints) {
+      if (fields.some(field => Number.isSafeInteger(Number(row[field])) && Number(row[field]) > 0)) {
+        return { bestQuality, bestBitrate };
+      }
+    }
+    return {};
+  }
+
   function track(item) {
     const hash = first(item?.FileHash, item?.Hash, item?.hash, item?.filehash, item?.audio_info?.hash).toUpperCase();
     if (!/^[A-F0-9]{32}$/.test(hash)) return null;
@@ -42,9 +57,12 @@
     const duration = Number(item.Duration ?? item.duration ?? item.time_length ?? item.timelen ?? item.audio_info?.timelength);
     const durationMs = Math.round(duration > 10000 ? duration : duration * 1000);
     const artists = singer.split(/\s*[、/&,;；]\s*/).filter(Boolean).slice(0, 32);
+    const albumId = [item.AlbumID, item.album_id, item.albumid, item.album_info?.album_id]
+      .map(value => String(value ?? '').trim()).find(value => /^[1-9][0-9]{0,18}$/.test(value));
     return {
       id: hash, title: title.slice(0, 1024), artists: (artists.length ? artists : ['未知歌手']).map(name => ({ name: name.slice(0, 512) })),
-      ...(album ? { album: { name: album.slice(0, 1024) } } : {}),
+      ...(album ? { album: { name: album.slice(0, 1024), ...(albumId ? { id: albumId } : {}) } } : {}),
+      ...searchQuality(item),
       ...(durationMs > 0 && durationMs <= 86400000 ? { durationMs } : {}),
     };
   }
