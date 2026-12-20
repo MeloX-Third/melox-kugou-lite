@@ -1,19 +1,62 @@
 {
   "id": "org.melox.kugou-lite",
   "name": "酷狗概念版",
-  "version": "0.1.6",
+  "version": "0.2.0",
   "apiVersion": 1,
   "entry": "index.js",
   "capabilities": [
     "search",
+    "mediaSelection",
     "lyrics",
-    "playback"
+    "playback",
+    "download",
+    "playlists",
+    "playlistWrite",
+    "albums",
+    "artists",
+    "rankings",
+    "homeFeed",
+    "authentication",
+    "subscriptionStatus",
+    "userLibrary",
+    "ui"
   ],
   "networkDomains": [
+    "kugouvip.kugou.com",
     "gateway.kugou.com",
     "lyrics.kugou.com",
     "trackercdn.kugou.com",
     "fsandroid.tx.kugou.com",
-    "fsmobile.kugou.com"
+    "fsmobile.kugou.com",
+    "openapi.kugou.com",
+    "img.kugou.com",
+    "imge.kugou.com",
+    "imgess.kugou.com"
+  ],
+  "authentication": {
+    "type": "session",
+    "domains": [
+      "kugouvip.kugou.com",
+      "gateway.kugou.com"
+    ],
+    "fields": [
+      "userid",
+      "token",
+      "mid",
+      "dfid"
+    ],
+    "cookieHeader": "userid={{userid}}; token={{token}}; mid={{mid}}; dfid={{dfid}}"
+  },
+  "contributions": [
+    {
+      "id": "daily",
+      "title": "每日签到与奖励",
+      "slot": "pluginDetails"
+    },
+    {
+      "id": "login",
+      "title": "登录插件账号",
+      "slot": "pluginDetails"
+    }
   ]
 }
