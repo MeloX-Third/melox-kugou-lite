@@ -55,3 +55,19 @@ test('subscription status is read-only, uses the VIP domain and converts millise
   assert.deepEqual({...result},{active:true,premium:true,tier:6,expiresAtSeconds:1999999999,freeListen:true});
   await assert.rejects(plugin.uiAction({control:'subscription'},ctx),e=>e.code==='INVALID_ARGUMENT');assert.equal(calls,1);
 });
+
+test('album detail requires an operation-bound session, never generic HTTP', async()=>{
+  const trap={http:{request(){assert.fail('unexpected HTTP');}}};
+  await assert.rejects(plugin.albumDetail('7',1,2,trap),{code:'PERMISSION_DENIED'});
+  let calls=0;let tracks={total:2,items:[row(0),row(0)]};
+  const ctx={...trap,async catalogRead(op,args){calls++;
+    if(op==='album.info') {assert.deepEqual(Object.keys(args),['id']);return {status:200,data:[{album_id:'7',album_name:'Album'}]};}
+    assert.equal(op,'album.tracks');assert.deepEqual({...args},{id:'7',page:1,pageSize:2});
+    return {status:200,data:tracks};}};
+  const got=await plugin.albumDetail('7',1,2,ctx);assert.equal(got.summary.id,'7');
+  assert.equal(got.tracks.items.length,2);assert.equal(got.tracks.hasMore,false);
+  await assert.rejects(plugin.albumDetail('7',0,2,ctx),{code:'INVALID_ARGUMENT'});
+  assert.equal(calls,2);tracks={total:5,items:[]};
+  await assert.rejects(plugin.albumDetail('7',1,2,ctx),{code:'CONFLICT'});
+  await assert.rejects(plugin.albumDetail('8',1,2,ctx),{code:'NOT_FOUND'});
+});
